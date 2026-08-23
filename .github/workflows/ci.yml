@@ -20,6 +20,12 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             range="origin/${{ github.base_ref }}..HEAD"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            # The FIRST push to the branch: `before` is all zeros, which is not a
+            # revision, and the naive range is fatal — which correctly blocked the
+            # very first run of this job. Here "since last time" means "everything",
+            # so check every message reachable from the pushed commit.
+            range="${{ github.sha }}"
           else
             range="${{ github.event.before }}..${{ github.sha }}"
           fi
