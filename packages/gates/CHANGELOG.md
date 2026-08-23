@@ -1,0 +1,60 @@
+# Changelog
+
+## 0.1.1
+
+No code change. The package moves to its own public repository
+(`TechweaveOrg/techweave-packages`), which is what turns **provenance** on: npm attaches
+an attestation only when the source repository is public, so from this release the
+tarball carries a verifiable link to the commit and workflow that built it. The history
+starts fresh here deliberately — the private repository's commit messages carried the
+extraction's forensics, and a public log is as public as its files. CI now applies the
+same denylist to commit messages that the packaging test applies to shipped files.
+
+## 0.1.0
+
+First release. Six static checks for Next.js + Supabase applications, aimed at the class
+of bug that returns a plausible answer instead of an error.
+
+- **`tenancy`** — a query on tenant data with no tenant predicate, and an `.rpc()` with no
+  tenant argument. Where module reads go through a service-role client, RLS is bypassed by
+  design and the predicate is the only isolation there is. The exemption list is verified
+  against the migrations on every run, so a table that later gains the tenant column
+  cannot keep a stale blanket exemption.
+- **`maxrows`** — a read that reaches PostgREST's row ceiling, in seven shapes: an
+  oversized limit, an unbounded read, a limit or range exactly at the ceiling, an
+  array-taking set-returning function called without chunking, `.range()` with no
+  `.order()`, a table whose size is the tenant count read across all of them, and a
+  grouped aggregate that bounds nothing. The ceiling is read from `supabase/config.toml`
+  rather than hardcoded.
+- **`platform`** — a read of platform-telemetry data that does not call the superadmin
+  guard. Keyed on the data rather than the directory, because a directory rule protects
+  the file that renders and not the file that reads.
+- **`boundaries`** — a module importing another module, or platform code importing into
+  one outside a declared mount point. Dynamic `import()` and `export … from` count as
+  edges, because each is a build-time edge.
+- **`schema`** — a change to a shared schema that can break code it does not touch,
+  without an acknowledgement that names what was checked.
+- **`design`** — a raw palette colour or arbitrary hex class where a design token belongs.
+
+Supporting machinery:
+
+- A per-repo `gates.config.mjs` with four kinds of collection, validated differently:
+  exclusions and allowlists require a reason and print it on failure; inclusions take
+  names only; ratchets take a path and a count, and every count that can drop is
+  reported on a clean run.
+- Three exit codes, the third of which is the point: `0` clean, `1` violations,
+  `2` **could not check**. A gate that cannot run never reports success.
+- Shared engines — a bracket-, comment- and string-aware source scanner, a file walker
+  that treats a missing search root as a failure rather than an empty result, and
+  migration readers that derive protected sets from the schema instead of trusting a
+  hand-kept list.
+
+Every check was extracted from a standalone script and validated by an equivalence run
+against the repository it came from: same tree, same findings, same counts, same exit
+code. Because that only proves agreement on a tree whose findings are already known,
+each shape a check must refuse also has a fixture it must refuse.
+
+Published through CI over OIDC trusted publishing, so no credential exists that could
+publish this package — nothing to rotate, and nothing that can bypass two-factor
+authentication. A provenance attestation is not attached: npm accepts one only from a
+public source repository, and this is built from a private one.

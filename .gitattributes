@@ -1,0 +1,13 @@
+# Normalise line endings in the repository to LF, whatever the checkout does
+# locally. This package is published to npm and its files are read by tooling on
+# other people's machines; a CRLF that arrived from a Windows checkout has no
+# business travelling in a tarball.
+* text=auto eol=lf
+
+# Anything genuinely binary, left alone.
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary

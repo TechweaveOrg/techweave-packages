@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # This repository is PUBLIC, and its log is as public as its files. The packaging
+  # test inside each package gates what ships; this gates what gets said. It runs
+  # first because it is seconds, and because a bad message is easiest to fix while
+  # its branch still exists to force-push.
+  history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Commit messages carry no private forensics
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            range="origin/${{ github.base_ref }}..HEAD"
+          else
+            range="${{ github.event.before }}..${{ github.sha }}"
+          fi
+          node scripts/check-commit-messages.mjs "$range"
+
+  # The packages have zero runtime dependencies, so there is nothing to install —
+  # deliberate: a static checker that pulls in a dependency tree is a supply-chain
+  # surface bolted to the thing meant to reduce one.
+  gates-package:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the floor the package declares; 22 is what CI elsewhere runs.
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Tests
+        working-directory: packages/gates
+        run: npm test
+
+      # Proves the CLI is wired up and that its could-not-check path is reachable:
+      # with no gates.config.mjs present, it must exit 2 rather than reporting a
+      # clean run over a tree it never read.
+      - name: CLI reports could-not-check without a config
+        run: |
+          node packages/gates/bin/techweave-gates.mjs --help
+          set +e
+          node packages/gates/bin/techweave-gates.mjs tenancy --root "$RUNNER_TEMP"
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "expected exit 2 (could not check), got $code"
+            exit 1
+          fi
+          echo "ok: exited 2 as required"

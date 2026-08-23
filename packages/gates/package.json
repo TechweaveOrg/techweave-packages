@@ -1,0 +1,40 @@
+{
+  "name": "@techweaveco/gates",
+  "version": "0.1.1",
+  "description": "The static gates every Techweave application runs: engines shared, configuration per repo.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "bin": {
+    "techweave-gates": "./bin/techweave-gates.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./config": "./src/config.mjs",
+    "./core/scan": "./src/core/scan.mjs",
+    "./core/walk": "./src/core/walk.mjs",
+    "./core/report": "./src/core/report.mjs",
+    "./core/migrations": "./src/core/migrations.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TechweaveOrg/techweave-packages.git",
+    "directory": "packages/gates"
+  }
+}

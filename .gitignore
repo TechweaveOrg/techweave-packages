@@ -1,0 +1,19 @@
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Local environment and editor state
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Scratch output — nothing here should be committed
+tmp/
+scratch/
+*.log

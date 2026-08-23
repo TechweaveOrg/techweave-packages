@@ -1,0 +1,65 @@
+name: Release
+
+# Publishing is a deliberate act, triggered by a pushed tag rather than by a merge to
+# main. That keeps the published version history matching the repo's own tags instead
+# of inventing a second cadence, and it means a merge can never publish by accident.
+#
+#   (bump the version through a PR first, then)
+#   git tag gates-v0.2.0 && git push origin gates-v0.2.0
+on:
+  push:
+    tags: ["gates-v*"]
+
+jobs:
+  publish-gates:
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      # NO STORED NPM TOKEN. This is npm trusted publishing: the workflow proves its
+      # identity to the registry over OIDC, and npmjs.com is configured to trust this
+      # repository and workflow for this package. Nothing to rotate, nothing to leak,
+      # and nothing that bypasses 2FA.
+      #
+      # PROVENANCE IS ON. It requires a public source repository, which is the reason
+      # this package lives in this repo rather than the private one it was extracted
+      # into first: npm refused the attestation from there. Each release now carries a
+      # verifiable link to the commit and workflow that built it.
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # PINNED, not `@latest`. OIDC publishing needs a newer npm than the runner
+      # bundles — but `@latest` in a release path is the 14-day dependency cooldown
+      # with the cooldown removed, and an npm major changing `npm pack --json` has
+      # already broken this pipeline once. Pinned to the version development runs on;
+      # bump it deliberately, with the gate run afterwards.
+      - run: npm install -g npm@11.13.0
+
+      # The gates that guard the tarball itself: an exact file manifest, plus a content
+      # scan for anything that names a private application or counts its defects. A
+      # public unpublish is close to one-way, so this runs before the publish.
+      - name: Verify what would ship
+        working-directory: packages/gates
+        run: npm test
+
+      # Refuse a tag that does not match the version being published. Otherwise
+      # `gates-v0.3.0` can publish 0.2.0 and the tag becomes a lie nothing detects.
+      - name: Tag matches package version
+        working-directory: packages/gates
+        run: |
+          tagged="${GITHUB_REF_NAME#gates-v}"
+          declared="$(node -p "require('./package.json').version")"
+          echo "tag=$tagged declared=$declared"
+          if [ "$tagged" != "$declared" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package version $declared"
+            exit 1
+          fi
+
+      - name: Publish
+        working-directory: packages/gates
+        run: npm publish
