@@ -66,3 +66,32 @@ jobs:
             exit 1
           fi
           echo "ok: exited 2 as required"
+
+  infra-package:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Tests
+        working-directory: packages/infra
+        run: npm test
+      # With no manifest, the CLI must exit 2 — a verifier with nothing declared
+      # would otherwise verify nothing and report success.
+      - name: CLI reports could-not-check without a manifest
+        run: |
+          node packages/infra/bin/techweave-infra.mjs --help
+          set +e
+          node packages/infra/bin/techweave-infra.mjs verify --root "$RUNNER_TEMP"
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "expected exit 2 (could not check), got $code"
+            exit 1
+          fi
+          echo "ok: exited 2 as required"
