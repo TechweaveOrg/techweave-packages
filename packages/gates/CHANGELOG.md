@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+Two things the second adopter needed, both `maxrows` config:
+
+- **`pagedHelpers`** (default `["selectAll"]`): the names of the repo's own paging
+  helpers, whose builders exempt the reads inside them. Hardcoding one name flagged
+  every correctly paged read in a repo whose helpers were called `fetchAll`/`pageAll`
+  — and a rule that cries wolf on correct code is a rule people route around.
+- **`ceiling` + `ceilingReason`**: a declared row ceiling for repos that manage the
+  hosted project's settings without a local supabase config file. The reason is
+  required and must say how the value was verified — a declared ceiling is a claim,
+  and claims carry evidence. If a config file exists too, the two must agree:
+  disagreement is a violation, not a preference.
+
 ## 0.1.1
 
 No code change. The package moves to its own public repository

@@ -41,9 +41,18 @@ export const NAME = "maxrows";
 /** The chained call following a `.from(`/`.rpc(`, tolerating a negative depth. */
 const stmt = (text, at) => statementAt(text, at, { tolerateNegativeDepth: true });
 
-/** Is this `.from(` call inside a selectAll builder? Look back a little way. */
-function insideSelectAll(text, fromIndex) {
-  return text.slice(Math.max(0, fromIndex - 400), fromIndex).includes("selectAll");
+/**
+ * Is this `.from(` call inside a paging helper's builder? Look back a little way.
+ *
+ * The helper NAMES are config (`maxRows.pagedHelpers`), because the second adopter
+ * already had its own — `fetchAll`/`pageAll`, documented in its conventions long
+ * before this package existed — and a hardcoded "selectAll" would have flagged every
+ * correctly-paged read in the repo. A rule that cries wolf on correct code is a rule
+ * people route around.
+ */
+function insidePagedHelper(text, fromIndex, helpers) {
+  const window = text.slice(Math.max(0, fromIndex - 400), fromIndex);
+  return helpers.some((h) => window.includes(h));
 }
 
 /**
@@ -91,19 +100,40 @@ export async function run(root, cfg) {
   const m = cfg.maxRows;
   const notes = [];
 
-  let ceiling;
+  // The ceiling: from supabase config where one exists, or declared in the gates
+  // config with a reason — for repos that manage the hosted project's settings
+  // outside a local config.toml. If BOTH exist they must agree: a declared ceiling
+  // that contradicts the file is not a preference, it is two sources of truth.
+  let fileCeiling = null;
+  let fileError = null;
   try {
-    ceiling = rowCeiling(root, cfg.supabaseConfig, readFileSync);
+    fileCeiling = rowCeiling(root, cfg.supabaseConfig, readFileSync);
   } catch (error) {
+    fileError = error.message;
+  }
+  const declared = m.ceiling ?? null;
+  if (declared !== null && fileCeiling !== null && declared !== fileCeiling) {
     return result({
       name: NAME,
-      cannotCheck: `could not read ${cfg.supabaseConfig}: ${error.message}`,
+      violations: [
+        {
+          file: cfg.supabaseConfig,
+          line: 1,
+          kind: "ceiling-mismatch",
+          subject: `config declares ceiling ${declared}, ${cfg.supabaseConfig} says ${fileCeiling}`,
+          hint: "two sources of truth — reconcile them; the declared value carries its own reason, so whichever is wrong, fix it at its source",
+        },
+      ],
     });
   }
+  const ceiling = declared ?? fileCeiling;
   if (ceiling === null) {
     return result({
       name: NAME,
-      cannotCheck: `no max_rows in ${cfg.supabaseConfig} — cannot judge a read against a ceiling it does not know`,
+      cannotCheck:
+        fileError !== null
+          ? `could not read ${cfg.supabaseConfig} (${fileError}) and no maxRows.ceiling is declared — cannot judge a read against a ceiling it does not know`
+          : `no max_rows in ${cfg.supabaseConfig} and no maxRows.ceiling declared — cannot judge a read against a ceiling it does not know`,
     });
   }
 
@@ -206,7 +236,7 @@ export async function run(root, cfg) {
     for (const hit of text.matchAll(/\.from\(\s*["'`]([a-z_]+)["'`]\s*\)/g)) {
       const table = hit[1];
       if (!m.largeTables.has(table)) continue;
-      if (insideSelectAll(text, hit.index)) continue;
+      if (insidePagedHelper(text, hit.index, m.pagedHelpers)) continue;
       const chained = stmt(text, hit.index);
       if (!chained.includes(".select(")) continue;
       if (m.writeMarkers.some((marker) => chained.includes(marker))) continue;
@@ -236,7 +266,7 @@ export async function run(root, cfg) {
     for (const hit of text.matchAll(/\.from\(\s*["'`]([a-z_]+)["'`]\s*\)/g)) {
       const table = hit[1];
       if (!m.platformTables.has(table)) continue;
-      if (insideSelectAll(text, hit.index)) continue;
+      if (insidePagedHelper(text, hit.index, m.pagedHelpers)) continue;
       const chained = stmt(text, hit.index);
       if (!chained.includes(".select(")) continue;
       if (m.writeMarkers.some((marker) => chained.includes(marker))) continue;
@@ -357,11 +387,11 @@ export async function run(root, cfg) {
 
 /** What to do about each shape, so a failure carries its own remedy. */
 const HINTS = {
-  over: "the number asked for cannot happen — page it with selectAll(), or bound it genuinely",
-  unbounded: "page it with selectAll(), or make the read genuinely bounded",
+  over: "the number asked for cannot happen — page it with the repo's paging helper, or bound it genuinely",
+  unbounded: "page it with the repo's paging helper, or make the read genuinely bounded",
   at: "a read at the ceiling cannot be told apart from a clamp — page it or lower it",
   rpc: "chunk() the array the function takes",
-  unordered: "add .order() on a stable key, or use selectAll()",
+  unordered: "add .order() on a stable key, or use the repo's paging helper",
   platform:
     "the scheduler stops seeing tenants past the ceiling — page the work list, or aggregate it",
   grouped: "return jsonb, or LIMIT inside the function",

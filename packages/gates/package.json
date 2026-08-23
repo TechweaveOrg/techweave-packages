@@ -1,6 +1,6 @@
 {
   "name": "@techweaveco/gates",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The static gates every Techweave application runs: engines shared, configuration per repo.",
   "type": "module",
   "license": "MIT",
