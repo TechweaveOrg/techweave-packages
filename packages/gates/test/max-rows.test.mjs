@@ -289,3 +289,59 @@ test("reports CANNOT_CHECK when the config file is missing entirely", async () =
   const res = await check(fx);
   assert.ok(res.cannotCheck);
 });
+
+test("a repo's own paging helper name exempts reads inside it", async () => {
+  // The second adopter had fetchAll/pageAll documented in its conventions long
+  // before this package existed. A hardcoded "selectAll" flagged every correctly
+  // paged read — a rule that cries wolf on correct code is a rule people route
+  // around, so the names are config.
+  const res = await check(
+    fixture({
+      files: { "a.ts": `const rows = await fetchAll((q) => q.from("products").select("*").eq("tenant_id", t));` },
+      config: {
+        maxRows: { largeTables: ["products"], platformTables: ["tenants"], pagedHelpers: ["fetchAll", "pageAll"] },
+      },
+    }),
+  );
+  assert.deepEqual(res.violations, []);
+});
+
+test("a declared ceiling with a reason substitutes for a missing config file", async () => {
+  const fx = fixture({ files: { "a.ts": `db.from("products").select("*").eq("tenant_id", t).limit(5000);` } });
+  rmSync(join(fx.root, "supabase/config.toml"));
+  fx.cfg = normalise({
+    searchDirs: ["lib"],
+    maxRows: {
+      largeTables: ["products"],
+      ceiling: 1000,
+      ceilingReason: "hosted project API settings read in the dashboard on 2026-08-23",
+    },
+  });
+  const res = await check(fx);
+  assert.equal(res.cannotCheck, null, "the declared ceiling makes the check runnable");
+  assert.ok(res.violations.some((v) => v.kind === "over"), "and it is judged against");
+});
+
+test("a declared ceiling that contradicts the config file is a violation, not a preference", async () => {
+  const res = await check(
+    fixture({
+      files: { "a.ts": `` },
+      config: {
+        maxRows: {
+          largeTables: [],
+          ceiling: 500,
+          ceilingReason: "hosted project API settings read in the dashboard on 2026-08-23",
+        },
+      },
+    }),
+  );
+  assert.equal(res.violations.length, 1);
+  assert.equal(res.violations[0].kind, "ceiling-mismatch");
+});
+
+test("a ceiling without evidence is refused at config load", () => {
+  assert.throws(
+    () => normalise({ searchDirs: ["lib"], maxRows: { ceiling: 1000 } }),
+    /claims\s+carry evidence/,
+  );
+});

@@ -109,6 +109,14 @@ export const DEFAULTS = {
 
   // ---- max rows -------------------------------------------------------------
   maxRows: {
+    // Reads already paged by a helper are exempt; the names are config because
+    // different repos name their helper differently (selectAll, fetchAll, pageAll).
+    pagedHelpers: ["selectAll"],
+    // The ceiling, for repos with no local supabase config file. Requires
+    // ceilingReason stating how the value was VERIFIED against the hosted project —
+    // a declared ceiling is a claim, and claims carry evidence here.
+    ceiling: null,
+    ceilingReason: null,
     largeTables: [], // inclusion: can outgrow the ceiling for ONE tenant
     platformTables: [], // inclusion: grows with the NUMBER of tenants
     boundedMarkers: [
@@ -271,6 +279,22 @@ export function normalise(raw = {}) {
   ]);
   for (const kind of Object.keys(DEFAULTS.maxRows.baselines)) {
     m.baselines[kind] = asRatchet(`maxRows.baselines.${kind}`, m.baselines[kind]);
+  }
+  m.pagedHelpers = raw.maxRows?.pagedHelpers ?? DEFAULTS.maxRows.pagedHelpers;
+  if (!Array.isArray(m.pagedHelpers) || m.pagedHelpers.some((h) => typeof h !== "string" || !h.trim())) {
+    throw new ConfigError("maxRows.pagedHelpers must be a list of helper names");
+  }
+  if (m.ceiling !== null && m.ceiling !== undefined) {
+    if (!Number.isInteger(m.ceiling) || m.ceiling <= 0) {
+      throw new ConfigError("maxRows.ceiling must be a positive integer");
+    }
+    if (typeof m.ceilingReason !== "string" || m.ceilingReason.trim().length < 20) {
+      throw new ConfigError(
+        "maxRows.ceiling needs a ceilingReason saying how the value was VERIFIED " +
+          "against the hosted project — a declared ceiling is a claim, and claims " +
+          "carry evidence here",
+      );
+    }
   }
 
   return cfg;
