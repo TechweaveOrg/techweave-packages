@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+No code change. The first release published by CI over OIDC trusted publishing, with a
+provenance attestation. 0.1.0 was the hand-published bootstrap that existed only to
+create the package so npm would expose its trusted-publisher settings — npm never
+allows a version number to be reused, so the first real release is 0.1.1 rather than a
+republished 0.1.0.
+
 ## 0.1.0
 
 First release. Declare per-environment infrastructure in an `infra.config.mjs`, then
