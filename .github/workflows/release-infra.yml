@@ -1,0 +1,47 @@
+name: Release infra
+
+# Same contract as release.yml (gates): a pushed tag, verified before publishing,
+# released over OIDC trusted publishing with provenance. One workflow per package so
+# each tag pattern releases exactly one thing and npm's trusted-publisher config can
+# name the workflow precisely.
+on:
+  push:
+    tags: ["infra-v*"]
+
+jobs:
+  publish-infra:
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # Pinned, not @latest — an npm major changing `npm pack --json` has already
+      # broken this pipeline once, and @latest in a release path is the dependency
+      # cooldown with the cooldown removed.
+      - run: npm install -g npm@11.13.0
+
+      - name: Verify what would ship
+        working-directory: packages/infra
+        run: npm test
+
+      - name: Tag matches package version
+        working-directory: packages/infra
+        run: |
+          tagged="${GITHUB_REF_NAME#infra-v}"
+          declared="$(node -p "require('./package.json').version")"
+          echo "tag=$tagged declared=$declared"
+          if [ "$tagged" != "$declared" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package version $declared"
+            exit 1
+          fi
+
+      - name: Publish
+        working-directory: packages/infra
+        run: npm publish

@@ -1,0 +1,36 @@
+{
+  "name": "@techweaveco/infra",
+  "version": "0.1.0",
+  "description": "Declare an application's infrastructure per environment, then plan and verify it against reality. No apply: this package never creates or mutates a resource.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "bin": {
+    "techweave-infra": "./bin/techweave-infra.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./config": "./src/config.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TechweaveOrg/techweave-packages.git",
+    "directory": "packages/infra"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

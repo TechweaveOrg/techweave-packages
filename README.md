@@ -7,6 +7,7 @@ an application belongs — this repository holds nothing that names one.
 | Package | What it is |
 |---|---|
 | [`@techweaveco/gates`](packages/gates) | Static checks for Next.js + Supabase applications, aimed at the class of bug that returns a plausible answer instead of an error |
+| [`@techweaveco/infra`](packages/infra) | Declare infrastructure per environment, then `plan` and `verify` it against reality — never apply |
 
 ## Releases
 
