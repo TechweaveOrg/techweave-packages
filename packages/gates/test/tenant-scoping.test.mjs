@@ -221,3 +221,96 @@ test("reports CANNOT_CHECK when the migrations cannot be read", async () => {
   assert.ok(res.cannotCheck);
   assert.match(res.cannotCheck, /nope\/migrations/);
 });
+
+// ---- tables named by an expression (0.3.0) -------------------------------------------------------
+// Until 0.3.0 a `.from(<expression>)` was not a site at all: removing its predicate left the gate
+// green and its count unchanged. Each shape below is one the gate must now judge.
+
+const tenancyOf = async (source, config) => check(fixture({ migration: MIGRATION, source, config }));
+
+test("a constant naming a tenant table is resolved, and refused without its predicate", async () => {
+  const res = await tenancyOf(`const TABLE = "widgets";\nconst rows = await db.from(TABLE).select("*");`);
+  assert.equal(res.violations.length, 1);
+  assert.equal(res.violations[0].subject, "widgets", "the constant is resolved to the table it names");
+});
+
+test("a constant naming a tenantless table passes, as the literal would", async () => {
+  const res = await tenancyOf(`const TABLE = "regions";\nconst rows = await db.from(TABLE).select("*");`, {
+    tenancy: { tenantless: { regions: "reference data shared by every tenant" } },
+  });
+  assert.deepEqual(res.violations, []);
+});
+
+test("a lookup into an object of tables is resolved to all of them", async () => {
+  const src = (pred) =>
+    `const TABLE = { a: "widgets", b: "gadgets" };\nconst rows = await db.from(TABLE[kind]).select("*")${pred};`;
+  const bare = await tenancyOf(src(""));
+  assert.equal(bare.violations.length, 1);
+  assert.equal(bare.violations[0].subject, "widgets | gadgets");
+  const scoped = await tenancyOf(src(`.eq("tenant_id", t)`));
+  assert.deepEqual(scoped.violations, []);
+  assert.equal(scoped.checked, 1, "the lookup must be a checked site, not skipped");
+});
+
+test("a ternary of two literal tables is refused without its predicate", async () => {
+  const res = await tenancyOf(`const rows = await db.from(isA ? "widgets" : "gadgets").select("*");`);
+  assert.equal(res.violations.length, 1);
+  assert.equal(res.violations[0].subject, "widgets | gadgets");
+});
+
+test("a table the gate cannot resolve is judged as tenant data", async () => {
+  const bare = await tenancyOf(`export async function read(db, table) {\n  return db.from(table).delete().eq("id", id);\n}`);
+  assert.equal(bare.violations.length, 1);
+  assert.equal(bare.violations[0].kind, "delete");
+  assert.equal(bare.violations[0].subject, "table");
+  assert.match(bare.violations[0].hint, /cannot resolve/);
+
+  const scoped = await tenancyOf(`export async function read(db, table) {\n  return db.from(table).delete().eq("tenant_id", t).eq("id", id);\n}`);
+  assert.deepEqual(scoped.violations, []);
+
+  const exempt = await tenancyOf(
+    `export async function read(db, row) {\n  // tenant-scoping-exempt: reads one platform table the row names\n  return db.from(row.table).select("*");\n}`,
+  );
+  assert.deepEqual(exempt.violations, []);
+  assert.equal(exempt.exempted, 1);
+});
+
+test("a write through an expression passes when its row carries the tenant", async () => {
+  const res = await tenancyOf(`await db.from(table).insert({ tenant_id: t, name: n });`);
+  assert.deepEqual(res.violations, []);
+  assert.equal(res.checked, 1);
+});
+
+test("conversions and storage buckets are not queries", async () => {
+  const res = await tenancyOf(
+    [
+      `const a = Array.from(items);`,
+      `const b = [...Array.from({ length: n }, () => null)];`,
+      `const c = Buffer.from(text, "utf8");`,
+      `const d = admin.storage.from(bucket);`,
+      `const e = storage.from(BUCKET).list(folder);`,
+      `// a comment mentioning db.from(table) is not a query`,
+    ].join("\n"),
+  );
+  assert.deepEqual(res.violations, []);
+  assert.equal(res.checked, 0, "none of these is a site");
+});
+
+test("a chain inside a wrapper ends at its own bracket, not at a later statement's predicate", async () => {
+  // The paren-depth escape: the scan used to run past the wrapper's close and borrow the next
+  // statement's tenant predicate, so this unscoped read passed.
+  const res = await tenancyOf(
+    `const rows = await selectAll(() => db.from("widgets").select("*"));\nconst more = await db.from("widgets").select("*").eq("tenant_id", t);`,
+  );
+  assert.equal(res.violations.length, 1, "the wrapped read must be refused on its own merits");
+  assert.equal(res.violations[0].line, 1);
+});
+
+test("an exemption reason longer than five lines above the query is still read", async () => {
+  const comment = Array.from({ length: 8 }, (_, i) => `// line ${i} of why`).join("\n");
+  const res = await tenancyOf(
+    `// tenant-scoping-exempt: a platform-wide count with no rows returned\n${comment}\nconst n = await db\n  .schema("core")\n  .from("widgets")\n  .select("id", { count: "exact", head: true });`,
+  );
+  assert.deepEqual(res.violations, []);
+  assert.equal(res.exempted, 1);
+});
