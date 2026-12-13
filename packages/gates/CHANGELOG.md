@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0
+
+The tenancy gate sees a table named by an expression. **Upgrading can fail a build that
+passed on 0.2.0** — each new failure is a query the gate could not see before.
+
+- **`.from(<expression>)` is a site.** `.from(TABLE)`, `.from(TABLE[kind])`,
+  `.from(isA ? "a" : "b")` and `.from(row.table)` were not counted at all: removing one's
+  tenant predicate left the gate green and its site count unchanged. The expression is
+  resolved within the file where it can be (a name bound once to a literal, a lookup into an
+  object of literals, a ternary of two literals) and judged as those tables would be, so a
+  tenantless table still passes. One that cannot be resolved is judged as tenant data: it
+  needs a tenant predicate, a tenant-carrying payload, or an exemption marker with its
+  reason. Class conversions (`Array.from`, `Buffer.from`, any capitalised receiver) and
+  storage buckets are not queries.
+- **A chain inside a wrapper ends at its own bracket.** `selectAll(() => db.from("t")…)`
+  used to scan on past the wrapper and take a LATER statement's tenant predicate as its own,
+  a false pass. The tenancy gate now uses `statementAt`'s `tolerateNegativeDepth`, as the
+  row-ceiling gate already did.
+- **An exemption reason is read from the whole comment block above a query**, as it already
+  was for an `.rpc()`, not only the five lines above. A long reason was previously found only
+  because of the over-long scan above.
+
 ## 0.2.0
 
 Two things the second adopter needed, both `maxrows` config:

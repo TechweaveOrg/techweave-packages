@@ -105,24 +105,32 @@ export async function run(root, cfg) {
     const lineAt = lineIndexer(source);
     const rel = relative(root, file).replace(/\\/g, "/");
 
-    // -- Table reads and writes ---------------------------------------------
-    for (const match of source.matchAll(/\.from\(\s*["'`]([a-z0-9_]+)["'`]\s*\)/g)) {
-      const table = match[1];
-      if (tenantless.has(table) || notTenantData.has(table)) continue;
-
-      const lineIndex = lineAt(match.index);
-      const statement = statementAt(source, match.index);
+    /**
+     * One query site: exempt, scoped, or a violation. The same rule for a table
+     * named by a literal and one named by an expression, so the two can never drift.
+     */
+    const judge = (index, subject, hint) => {
+      const lineIndex = lineAt(index);
+      // `tolerateNegativeDepth` since 0.3.0: a chain inside a wrapper —
+      // `selectAll(() => db.from(x)…)`, `foo(db.from(x)…)` — now ends at its own
+      // closing bracket. Before, the scan ran on into the following statements and
+      // took any tenant predicate it met there as this query's.
+      const statement = statementAt(source, index, { tolerateNegativeDepth: true });
 
       // The marker may sit ABOVE the .from() or anywhere INSIDE the chained call:
       // a reason is often written next to the .select() it explains, which is
-      // below the .from(). Look at both.
+      // below the .from(). Look at both. Above means the whole comment block, as
+      // for an rpc: a reason worth reading runs past five lines, and until the
+      // statement stopped at its own bracket a long one was only found because the
+      // scan ran on into the code after it.
       const exemptWindow = [
         lines.slice(Math.max(0, lineIndex - 5), lineIndex + 1).join("\n"),
+        attachedComment(lines, lineIndex),
         statement,
       ].join("\n");
       if (exemptWindow.includes(t.exemptMarker)) {
         exempted++;
-        continue;
+        return;
       }
 
       checked++;
@@ -132,7 +140,7 @@ export async function run(root, cfg) {
       const writeMatch = /\.(insert|upsert)\(/.exec(statement);
       if (writeMatch) {
         const args = balanced(statement, writeMatch.index + writeMatch[0].length - 1);
-        if (args.includes(cfg.tenantColumn)) continue;
+        if (args.includes(cfg.tenantColumn)) return;
 
         // Otherwise the payload borrows a variable built elsewhere —
         // `.insert(rows)`, `.insert(rows.slice(i, i + 500))`,
@@ -156,11 +164,11 @@ export async function run(root, cfg) {
             new RegExp(`\\b${name}\\b[\\s\\S]{0,4000}?${cfg.tenantColumn}`).test(source),
           )
         ) {
-          continue;
+          return;
         }
       }
 
-      if (t.tenantPredicates.some((token) => statement.includes(token))) continue;
+      if (t.tenantPredicates.some((token) => statement.includes(token))) return;
 
       // An UPDATE or DELETE without a tenant predicate can CHANGE another
       // workspace's data; a SELECT can only read it. Both are defects, but the
@@ -177,9 +185,45 @@ export async function run(root, cfg) {
         file: rel,
         line: lineIndex + 1,
         kind,
-        subject: table,
+        subject,
         snippet: (lines[lineIndex] ?? "").trim().slice(0, 90),
+        ...(hint ? { hint } : {}),
       });
+    };
+
+    // -- Table reads and writes ---------------------------------------------
+    for (const match of source.matchAll(/\.from\(\s*["'`]([a-z0-9_]+)["'`]\s*\)/g)) {
+      const table = match[1];
+      if (tenantless.has(table) || notTenantData.has(table)) continue;
+      judge(match.index, table);
+    }
+
+    // -- Tables named by an expression --------------------------------------
+    // `.from(TABLE)`, `.from(TABLE[kind])`, `.from(isFamily ? "a" : "b")`,
+    // `.from(row.table)`. Until 0.3.0 none of these was a site at all: removing
+    // the predicate from one left the gate green and its count unchanged. A
+    // computed table name is how one function serves two owners, which is the
+    // code most often lifted and reshaped, so the blind spot grew in exactly the
+    // changes that most needed the gate.
+    //
+    // What the expression resolves to IN THIS FILE is judged as a literal would
+    // be: a tenantless table passes, any other must carry its tenant. What does
+    // not resolve is judged as a tenant table, the safe direction: it needs a
+    // predicate, a tenant-carrying payload, or an exemption marker that says why.
+    for (const match of source.matchAll(/\.from\(\s*(?!["'`\s)])/g)) {
+      const site = nonLiteralSite(source, match.index);
+      if (!site) continue;
+      const tables = resolveTables(site.expr, source);
+      if (tables && tables.every((x) => tenantless.has(x) || notTenantData.has(x))) continue;
+      judge(
+        match.index,
+        tables ? tables.join(" | ") : site.expr,
+        tables
+          ? undefined
+          : `the table is \`${site.expr}\`, which the gate cannot resolve to a name, so it is ` +
+              `judged as tenant data. Add the tenant predicate, or a "${t.exemptMarker}" ` +
+              `comment saying why this query has no single tenant.`,
+      );
     }
 
     // -- Named RPCs ----------------------------------------------------------
@@ -227,4 +271,69 @@ export async function run(root, cfg) {
   );
 
   return result({ name: NAME, checked, exempted, violations, notes });
+}
+
+/**
+ * A `.from(<expression>)` that is a query, or null. Two other things share the
+ * spelling and are skipped by their receiver: a class's static conversion
+ * (`Array.from(x)`, `...Array.from(x)`, `Buffer.from(s)`: any capitalised
+ * receiver) and a storage bucket (`….storage.from(bucket)`, `storage.from(bucket)`). Deliberately nothing else: every other
+ * receiver counts, including a client whose schema was bound earlier, which a
+ * rule keyed on a nearby `.schema(` call could not see.
+ */
+export function nonLiteralSite(source, index) {
+  const lineStart = source.lastIndexOf("\n", index) + 1;
+  const prefix = source.slice(lineStart, index);
+  const lead = prefix.trimStart();
+  if (lead.startsWith("//") || lead.startsWith("*") || lead.startsWith("/*") || prefix.includes("//")) {
+    return null;
+  }
+  const before = source.slice(Math.max(0, index - 120), index).trimEnd();
+  if (/(?:^|[^\w$])[A-Z][\w$]*$/.test(before)) return null;
+  // A storage client, reached as `.storage` or held in a variable of that name.
+  if (/(?:^|[^\w$])storage$|\.storage$/.test(before)) return null;
+  const open = source.indexOf("(", index);
+  const expr = balanced(source, open).trim().replace(/\s+/g, " ");
+  return expr ? { expr } : null;
+}
+
+/**
+ * The table names an expression can take, read from the same file, or null when
+ * the gate cannot know. Three shapes resolve, and only when every value is a
+ * literal: a ternary of two literals, an identifier bound once to a literal, and
+ * a lookup `NAME[key]` into an object bound once whose every value is a literal.
+ * Anything else — a parameter, a property, a value built at run time, a name
+ * bound twice — is unknown, and unknown is judged as tenant data.
+ */
+export function resolveTables(expr, source) {
+  const NAME = /^[A-Za-z_$][\w$]*$/;
+  const ternary = /^[^"'`]*\?\s*(["'`])([a-z0-9_]+)\1\s*:\s*(["'`])([a-z0-9_]+)\3$/.exec(expr);
+  if (ternary) return [ternary[2], ternary[4]];
+
+  const bindings = (name) =>
+    [...source.matchAll(new RegExp(`(?:const|let|var)\\s+${name}\\b(?:\\s*:[^=]+)?\\s*=\\s*`, "g"))].map(
+      (m) => m.index + m[0].length,
+    );
+
+  if (NAME.test(expr)) {
+    const at = bindings(expr);
+    if (at.length !== 1) return null;
+    const literal = /^(["'`])([a-z0-9_]+)\1/.exec(source.slice(at[0], at[0] + 80));
+    return literal ? [literal[2]] : null;
+  }
+
+  const lookup = /^([A-Za-z_$][\w$]*)\[[^\]]+\]$/.exec(expr);
+  if (lookup) {
+    const at = bindings(lookup[1]);
+    if (at.length !== 1 || source[at[0]] !== "{") return null;
+    const body = balanced(source, at[0]);
+    const entries = body.split(",").map((e) => e.trim()).filter(Boolean);
+    const values = entries.map(
+      (e) => /^(?:[\w$]+|["'`][^"'`]+["'`])\s*:\s*(["'`])([a-z0-9_]+)\1$/.exec(e)?.[2] ?? null,
+    );
+    if (values.length === 0 || values.some((v) => v === null)) return null;
+    return [...new Set(values)];
+  }
+
+  return null;
 }

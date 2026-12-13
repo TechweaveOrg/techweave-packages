@@ -67,7 +67,7 @@ steps, which is why the drops are reported rather than waited for.
 
 | Name | Refuses |
 |---|---|
-| `tenancy` | A query on tenant data with no tenant predicate, and an `.rpc()` with no tenant argument. Where module reads go through a service-role client, RLS is bypassed by design — **the predicate is the isolation, and there is nothing beneath it.** |
+| `tenancy` | A query on tenant data with no tenant predicate, and an `.rpc()` with no tenant argument. A table named by an expression is resolved within its file where possible, and judged as tenant data where not. Where module reads go through a service-role client, RLS is bypassed by design — **the predicate is the isolation, and there is nothing beneath it.** |
 | `maxrows` | A read that reaches PostgREST's row ceiling, in any of seven shapes. |
 
 More in progress. See the repository's `Planning/` for the order.
